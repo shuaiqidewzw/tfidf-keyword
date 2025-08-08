@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>关键词提取工具（TF-IDF）</title>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.min.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Roboto, sans-serif;
+      background: linear-gradient(to right, #f5f7fa, #e0eafc);
+      padding: 40px;
+    }
+    .container {
+      max-width: 900px;
+      margin: auto;
+      background: white;
+      padding: 30px;
+      border-radius: 24px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+    }
+    h1 {
+      text-align: center;
+      font-weight: 600;
+    }
+    textarea {
+      width: 100%;
+      height: 200px;
+      padding: 15px;
+      font-size: 16px;
+      border-radius: 12px;
+      border: 1px solid #ccc;
+      margin-top: 20px;
+      resize: vertical;
+    }
+    select, button, input[type=file] {
+      padding: 10px 20px;
+      font-size: 16px;
+      margin-top: 20px;
+      border-radius: 12px;
+      border: 1px solid #ccc;
+      margin-right: 10px;
+      cursor: pointer;
+    }
+    button {
+      background-color: #007aff;
+      color: white;
+      border: none;
+    }
+    button.download {
+      background-color: #28a745;
+    }
+    #keywordList {
+      margin-top: 20px;
+      font-size: 18px;
+    }
+    #wordCloud {
+      margin-top: 40px;
+      width: 100%;
+      height: 400px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>关键词提取（TF-IDF）</h1>
+    <textarea id="inputText" placeholder="请输入文本内容或上传 PDF 文档..."></textarea>
+    <br />
+    <input type="file" accept="application/pdf" onchange="readPDF(event)">
+    <br />
+    <select id="language">
+      <option value="zh">中文</option>
+      <option value="en">English</option>
+      <option value="ja">日本語</option>
+      <option value="de">Deutsch</option>
+    </select>
+    <button onclick="extractKeywords()">提取关键词</button>
+    <button class="download" onclick="downloadCSV()">导出 CSV</button>
+    <div id="keywordList"></div>
+    <div id="wordCloud"></div>
+  </div>
+
+  <script>
+    const stopWords = {
+      zh: ["的","了","和","是","在","也","我","有","就","不","人","都","一个","上","我们","你","而","对","着","没有","这","他","她","它","与","到","说","为","要","去","以","会"],
+      en: ["the","and","is","in","at","to","a","of","on","for","it","that","with","as","are","was","but","by","be","or","an","this","from","have","has","not"],
+      ja: ["こと","これ","それ","ため","よう","です","ます","いる","ある","から","ので","する"],
+      de: ["und","der","die","das","ist","mit","für","auf","nicht","ein","eine","den","dem","von","zu","im"]
+    };
+
+    let lastExtracted = [];
+
+    function extractKeywords() {
+      const lang = document.getElementById('language').value;
+      const text = document.getElementById('inputText').value;
+      const stop = stopWords[lang] || [];
+
+      const words = text
+        .replace(/[^\u4e00-\u9fa5a-zA-Z\u3040-\u30ff\u31f0-\u31ff\u3000-\u303f\uff00-\uffef\u4e00-\u9faf\uac00-\ud7af]/g, ' ')
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(w => w.length > 1 && !stop.includes(w));
+
+      const freqMap = {};
+      const totalWords = words.length;
+
+      for (const word of words) {
+        freqMap[word] = (freqMap[word] || 0) + 1;
+      }
+
+      const tfidfScores = {};
+      for (const word in freqMap) {
+        const tf = freqMap[word] / totalWords;
+        const idf = Math.log(1 + totalWords / (1 + freqMap[word]));
+        tfidfScores[word] = tf * idf;
+      }
+
+      const sorted = Object.entries(tfidfScores)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 50);
+
+      lastExtracted = sorted;
+
+      const resultList = sorted.map(([word, score]) => `<b>${word}</b> (${score.toFixed(4)})`).join(', ');
+      document.getElementById('keywordList').innerHTML = `<p><strong>关键词 (TF-IDF)：</strong>${resultList}</p>`;
+
+      const chart = echarts.init(document.getElementById('wordCloud'));
+      chart.setOption({
+        tooltip: {},
+        series: [{
+          type: 'wordCloud',
+          shape: 'circle',
+          gridSize: 8,
+          sizeRange: [16, 50],
+          rotationRange: [-90, 90],
+          textStyle: {
+            color: () => '#' + Math.floor(Math.random() * 16777215).toString(16)
+          },
+          data: sorted.map(([name, value]) => ({ name, value: Math.round(value * 1000) }))
+        }]
+      });
+    }
+
+    function readPDF(event) {
+      const file = event.target.files[0];
+      if (!file || file.type !== 'application/pdf') return;
+
+      const reader = new FileReader();
+      reader.onload = function () {
+        const typedArray = new Uint8Array(reader.result);
+        pdfjsLib.getDocument({ data: typedArray }).promise.then(pdf => {
+          let textPromises = [];
+          for (let i = 1; i <= pdf.numPages; i++) {
+            textPromises.push(pdf.getPage(i).then(page => page.getTextContent()));
+          }
+          Promise.all(textPromises).then(contents => {
+            let fullText = contents.map(content => content.items.map(item => item.str).join(' ')).join(' ');
+            document.getElementById('inputText').value = fullText;
+          });
+        });
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function downloadCSV() {
+      if (!lastExtracted.length) return alert("请先提取关键词");
+      const header = '关键词,TF-IDF\n';
+      const csvBody = lastExtracted.map(([word, score]) => `${word},${score.toFixed(6)}`).join('\n');
+      const blob = new Blob([header + csvBody], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `keywords_${Date.now()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  </script>
+</body>
+</html>
